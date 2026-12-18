@@ -1,0 +1,6 @@
+.env
+.env.*
+__pycache__/
+generated_emojis/
+.venv/
+.idea/
