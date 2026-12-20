@@ -2,8 +2,8 @@
 llm_client.py
 Let LLM decide: whether to generate emoji, and what the emoji looks like.
 
-Key point: use tool calling to let LLM output structured "emoji generation request"
-instead of letting it describe emoji in natural language.
+Mock mode: if LLM_API_KEY is missing or still a placeholder,
+returns a fake reply with a mock emoji so the UI can be tested without a real key.
 """
 import os
 import json
@@ -13,12 +13,11 @@ from dotenv import load_dotenv
 load_dotenv()
 
 client = OpenAI(
-    api_key=os.environ["LLM_API_KEY"],
+    api_key=os.environ.get("LLM_API_KEY", ""),
     base_url=os.environ.get("LLM_BASE_URL", "https://api.openai.com/v1"),
 )
 
 # Tool definition: LLM can "call" this tool to request emoji generation
-# Schema is very simple: name + description [citation:6]
 EMOJI_TOOL = {
     "type": "function",
     "function": {
@@ -53,7 +52,6 @@ EMOJI_TOOL = {
     },
 }
 
-# System prompt: tell LLM when to use custom emoji, when not to
 SYSTEM_PROMPT = """You are a helpful assistant that can create custom emoji images.
 
 When to create an emoji:
@@ -71,29 +69,40 @@ Important rules:
 - If you create a custom emoji, insert it in your reply using the exact syntax: <emoji>name</emoji>
 - The name inside <emoji></emoji> MUST match the name you passed to create_emoji.
 - Only create ONE emoji per reply unless the user asks for multiple.
-
-Example:
-User: "I'm feeling really down today"
-You: call create_emoji(name="cheer_up_sad", description="a warm smiling sun with soft rays")
-Then reply: "I'm sorry to hear that. Here's something to brighten your day: <emoji>cheer_up_sad</emoji>"
 """
+
+
+def _is_placeholder(value: str) -> bool:
+    """Return True if the key looks like an unfilled placeholder."""
+    if not value:
+        return True
+    lowered = value.lower()
+    return "your_" in lowered or "here" in lowered or "placeholder" in lowered
 
 
 def chat_with_emoji(user_message: str, emoji_inventory: dict) -> dict:
     """
     Call LLM, return reply text and (possibly) emoji generation request.
 
-    Args:
-        user_message: User input
-        emoji_inventory: Existing emoji dict {name: {"description": ..., "path": ...}}
-
-    Returns:
-        {
-            "reply": str,              # LLM reply text (may contain <emoji> tags)
-            "emoji_requests": list,    # [{"name": ..., "description": ...}, ...]
-        }
+    Mock mode: if LLM_API_KEY is missing or a placeholder, returns fake data.
     """
-    # Tell LLM which emojis already exist, avoid duplicate generation
+    api_key = os.environ.get("LLM_API_KEY", "")
+
+    # ---- MOCK MODE ----
+    if _is_placeholder(api_key):
+        print("[MOCK] No real LLM key — returning fake reply")
+        return {
+            "reply": (
+                f"You said: '{user_message}'. "
+                "Here is a mock emoji: <emoji>mock_smiley</emoji>"
+            ),
+            "emoji_requests": [{
+                "name": "mock_smiley",
+                "description": "a simple yellow smiley face",
+            }],
+        }
+
+    # ---- REAL PATH ----
     inventory_text = ""
     if emoji_inventory:
         names = ", ".join(emoji_inventory.keys())
@@ -108,7 +117,7 @@ def chat_with_emoji(user_message: str, emoji_inventory: dict) -> dict:
         model=os.environ.get("LLM_MODEL", "gpt-4o-mini"),
         messages=messages,
         tools=[EMOJI_TOOL],
-        tool_choice="auto",  # Let LLM decide whether to call tool
+        tool_choice="auto",
         temperature=0.7,
     )
 
@@ -116,7 +125,6 @@ def chat_with_emoji(user_message: str, emoji_inventory: dict) -> dict:
     reply = choice.message.content or ""
     emoji_requests = []
 
-    # Extract tool calls
     if choice.message.tool_calls:
         for tool_call in choice.message.tool_calls:
             if tool_call.function.name == "create_emoji":

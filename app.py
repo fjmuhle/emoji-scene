@@ -74,7 +74,6 @@ with gr.Blocks(title="LLM Emoji Scene") as demo:
     gr.Markdown("## LLM Emoji Scene\nAsk for an emoji, or just chat — the LLM decides when to create one.")
 
     chatbot = gr.Chatbot(
-        type="messages",  # Use messages format, compatible with LLM API
         height=500,
         placeholder="Try: 'I feel sad today' or 'Make me a happy cat emoji'",
     )
